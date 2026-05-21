@@ -49,6 +49,10 @@ namespace rg_gui
 
         private const double GRID_SPLITTER_WIDTH = 5.0;
 
+        private Point? m_dragStartPoint;
+        private string[]? m_dragFiles;
+        private FileSearchResult? m_dragClickedItem;
+
         private string m_currentInput = string.Empty;
         private string? m_currentSuggestion = string.Empty;
         private string m_currentText = string.Empty;
@@ -248,6 +252,90 @@ namespace rg_gui
                     txtFileListStatus.Text = $"Found {FileResultItems.Count} files.";
                 }
             });
+        }
+
+        private void gridFileResults_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            // Let modifier-key clicks (Shift/Ctrl) pass through for multi-selection.
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) || Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            {
+                m_dragStartPoint = null;
+                return;
+            }
+
+            // Only arm drag when clicking on an already-selected row; clicking an
+            // unselected row should still update the selection normally.
+            var row = FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject);
+            if (row == null || !row.IsSelected)
+            {
+                m_dragStartPoint = null;
+                m_dragFiles = null;
+                m_dragClickedItem = null;
+                return;
+            }
+
+            // Block the DataGrid from processing this click so multi-selection is preserved.
+            e.Handled = true;
+            gridFileResults.Focus();
+
+            m_dragClickedItem = row.Item as FileSearchResult;
+            m_dragFiles = gridFileResults.SelectedItems
+                .OfType<FileSearchResult>()
+                .Select(x => Path.Combine(x.Path, x.Filename))
+                .ToArray();
+            m_dragStartPoint = e.GetPosition(null);
+        }
+
+        private void gridFileResults_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            // Mouse released without dragging — collapse to just the clicked item.
+            if (m_dragStartPoint != null && m_dragClickedItem != null)
+            {
+                gridFileResults.SelectedItems.Clear();
+                gridFileResults.SelectedItem = m_dragClickedItem;
+            }
+            m_dragStartPoint = null;
+            m_dragFiles = null;
+            m_dragClickedItem = null;
+        }
+
+        private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
+        {
+            while (child != null)
+            {
+                if (child is T parent) return parent;
+                child = VisualTreeHelper.GetParent(child);
+            }
+            return null;
+        }
+
+        private void gridFileResults_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (m_dragStartPoint == null || m_dragFiles == null || e.LeftButton != MouseButtonState.Pressed)
+            {
+                m_dragStartPoint = null;
+                m_dragFiles = null;
+                m_dragClickedItem = null;
+                return;
+            }
+
+            var diff = e.GetPosition(null) - m_dragStartPoint.Value;
+            if (Math.Abs(diff.X) <= SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(diff.Y) <= SystemParameters.MinimumVerticalDragDistance)
+            {
+                return;
+            }
+
+            var files = m_dragFiles;
+            m_dragStartPoint = null;
+            m_dragFiles = null;
+            m_dragClickedItem = null;
+
+            if (files.Length > 0)
+            {
+                var dataObject = new DataObject(DataFormats.FileDrop, files);
+                DragDrop.DoDragDrop(gridFileResults, dataObject, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            }
         }
 
         private void gridFileResults_MouseDown(object? sender, MouseEventArgs e)
